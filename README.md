@@ -67,7 +67,7 @@ This repository contains the Go **reference** Consumer ([`pade`](cmd/pade)) and 
 | [`cmd/pade-broker`](cmd/pade-broker) | Reference Broker | **Experimental spike** |
 | [`spec/pade.schema.json`](spec/pade.schema.json) | Machine-readable Intent schema | v1alpha1 DevelopmentSession |
 
-Provider adapters (env, Vault, 1Password, Keeper, Keeper Secrets Manager) and the Cursor OIDC workload identity adapter are **reference implementation** integrations—not automatic parts of the PADE standard.
+Provider adapters (env, Vault, 1Password, Keeper, Keeper Secrets Manager) and Cursor/GCE workload identity adapters are **reference implementation** integrations—not automatic parts of the PADE standard.
 
 ### Go module path
 
@@ -80,10 +80,10 @@ GitHub repository: [`After-Certainty/pade`](https://github.com/After-Certainty/p
 
 ## Quick start
 
-Requires **Go 1.22+** (primary toolchain **Go 1.26.11**). Install [mise](https://mise.jdx.dev/) for toolchain + task management:
+Requires **Go 1.22+** (primary toolchain **Go 1.26.12**). Install [mise](https://mise.jdx.dev/) for toolchain + task management:
 
 ```bash
-mise install          # Go 1.26.11 from mise.toml / mise.lock
+mise install          # Go 1.26.12 from mise.toml / mise.lock
 mise tasks            # discover developer tasks
 mise run test
 mise run validate
@@ -100,6 +100,8 @@ go run ./cmd/pade validate -f spec/examples/web-app.yaml
 go run ./cmd/pade plan -f spec/examples/web-app.yaml
 go run ./cmd/pade plan -f spec/examples/web-app.yaml --json
 go run ./cmd/pade capabilities -f spec/examples/web-app.yaml --bindings spec/examples/bindings.example.yaml
+go run ./cmd/pade identity --detect
+go run ./cmd/pade identity --provider gce --audience https://pade-broker.example
 GA_PROPERTY_ID=demo GOOGLE_APPLICATION_CREDENTIALS=/tmp/x \
   go run ./cmd/pade exec -f spec/examples/web-app.yaml \
   --bindings spec/examples/bindings.example.yaml \
@@ -230,7 +232,7 @@ Earlier sections of [DESIGN.md](DESIGN.md) and [docs/go-reference.md](docs/go-re
 | [internal/manifest](internal/manifest) | Intent load + schema/semantic validation |
 | [internal/binding](internal/binding) | Local bindings + provider adapters |
 | [internal/broker](internal/broker) | Broker policy, OIDC verify, resolve API |
-| [internal/identity](internal/identity) | Workload token source seam (+ Cursor adapter) |
+| [internal/identity](internal/identity) | Workload token sources, discovery, and safe diagnostics |
 | [internal/execution](internal/execution) | Process-scoped injection + best-effort redaction |
 | [internal/planner](internal/planner) | Side-effect-free plan model |
 | [internal/output](internal/output) | Human and JSON rendering |
@@ -272,7 +274,8 @@ See [spec/examples/bindings.example.yaml](spec/examples/bindings.example.yaml) a
 | `pade plan` | Implemented | Descriptive plan; does not probe providers or materialize credentials |
 | `pade capabilities` | Implemented | Show declared capabilities and static binding inspection |
 | `pade exec --capability … -- <cmd>` | Implemented | Run a command with process-scoped capability injection |
-| `pade identity --audience …` | Implemented | Inspect Cursor workload identity (safe claims; no raw JWT) |
+| `pade identity --detect` | Implemented | Discover Cursor/GCE availability without minting credentials |
+| `pade identity --audience …` | Implemented | Inspect selected workload identity (safe, locally decoded claims; no raw JWT) |
 | `pade-broker` | Experimental spike | OIDC-verified capability broker (Phase 2) |
 
 Flags: `-f` / `--file`, `--bindings`, `--json` (validate/plan/capabilities), `--capability` / `-c` (exec, repeatable).

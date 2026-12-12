@@ -23,6 +23,36 @@ const (
 	maxRetries        = 3
 )
 
+type Detection struct {
+	Status string
+	Detail string
+}
+
+// DetectSocket checks whether the configured Cursor Unix socket is usable. It
+// opens and closes a connection only; it never requests or mints a credential.
+func DetectSocket() Detection {
+	path := strings.TrimSpace(os.Getenv("CURSOR_AGENT_SOCKET"))
+	if path == "" {
+		path = defaultSocketPath
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Detection{Status: "not detected", Detail: fmt.Sprintf("socket %q not found", path)}
+		}
+		return Detection{Status: "inaccessible", Detail: fmt.Sprintf("socket %q cannot be inspected", path)}
+	}
+	if st.Mode()&os.ModeSocket == 0 {
+		return Detection{Status: "invalid", Detail: fmt.Sprintf("path %q is not a Unix socket", path)}
+	}
+	conn, err := net.DialTimeout("unix", path, 250*time.Millisecond)
+	if err != nil {
+		return Detection{Status: "inaccessible", Detail: fmt.Sprintf("socket %q is not usable", path)}
+	}
+	_ = conn.Close()
+	return Detection{Status: "available", Detail: fmt.Sprintf("socket %q is present", path)}
+}
+
 // Source mints Cursor Cloud Agent OIDC JWTs via the local identity socket.
 // It never logs token values.
 type Source struct {

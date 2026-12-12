@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,6 +75,39 @@ func TestSourceMissingSocket(t *testing.T) {
 	_, err := src.Token(context.Background(), "https://broker.example")
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestDetectSocketMissing(t *testing.T) {
+	t.Setenv("CURSOR_AGENT_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	d := cursor.DetectSocket()
+	if d.Status != "not detected" {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectSocketInvalid(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-socket")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CURSOR_AGENT_SOCKET", path)
+	d := cursor.DetectSocket()
+	if d.Status != "invalid" {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectSocketAvailable(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "api.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	t.Setenv("CURSOR_AGENT_SOCKET", sock)
+	if got := cursor.DetectSocket(); got.Status != "available" {
+		t.Fatalf("d=%+v", got)
 	}
 }
 

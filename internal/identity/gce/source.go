@@ -29,6 +29,55 @@ const (
 	maxBodyBytes = 8 << 10 // 8 KiB
 )
 
+type Detection struct {
+	Status string
+	Detail string
+}
+
+// Detect checks the fixed metadata root without requesting an identity token.
+// The client cannot use proxies and does not follow redirects.
+func Detect(ctx context.Context) Detection {
+	return detect(ctx, strings.TrimSuffix(defaultMetadataURL, "/instance/service-accounts/default/identity"), nil)
+}
+
+// DetectWith is a test seam. Production callers must use Detect so the
+// metadata endpoint remains fixed and non-configurable.
+func DetectWith(ctx context.Context, endpoint string, do func(*http.Request) (*http.Response, error)) Detection {
+	return detect(ctx, endpoint, do)
+}
+
+func detect(ctx context.Context, endpoint string, do func(*http.Request) (*http.Response, error)) Detection {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/", nil)
+	if err != nil {
+		return Detection{Status: "indeterminate", Detail: "metadata request could not be constructed"}
+	}
+	req.Header.Set(metadataFlavorHeader, metadataFlavorValue)
+	client := &http.Client{
+		Timeout:       httpTimeout,
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if do == nil {
+		do = client.Do
+	}
+	resp, err := do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Detection{Status: "indeterminate", Detail: "metadata detection canceled or timed out"}
+		}
+		return Detection{Status: "not detected", Detail: "GCE metadata service is unreachable"}
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode == http.StatusOK {
+		return Detection{Status: "available", Detail: "GCE metadata service responded"}
+	}
+	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusPermanentRedirect || resp.StatusCode == http.StatusFound {
+		return Detection{Status: "inaccessible", Detail: "metadata service redirected unexpectedly"}
+	}
+	return Detection{Status: "inaccessible", Detail: fmt.Sprintf("metadata service returned HTTP %d", resp.StatusCode)}
+}
+
 // Source obtains audience-bound Google ID tokens from the GCE metadata server.
 // It never logs token values. There is no token cache.
 type Source struct {
@@ -76,7 +125,7 @@ func (s *Source) Token(ctx context.Context, audience string) (identity.Token, er
 
 	do := s.HTTPDo
 	if do == nil {
-		do = (&http.Client{Timeout: httpTimeout}).Do
+		do = metadataHTTPClient().Do
 	}
 	resp, err := do(req)
 	if err != nil {
@@ -107,6 +156,14 @@ func (s *Source) Token(ctx context.Context, audience string) (identity.Token, er
 		return identity.Token{}, err
 	}
 	return identity.Token{Value: jwt, ExpiresAt: exp}, nil
+}
+
+func metadataHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       httpTimeout,
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // decodeExp extracts exp from an unverified JWT payload. It does not verify

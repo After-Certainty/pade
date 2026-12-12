@@ -7,6 +7,18 @@ an audience-bound metadata identity token.
 This is **not** CI. It requires a GCE VM (or Coder workspace on GCE) with the
 metadata server available. Coder is **not** an identity provider on this path.
 
+The provider-neutral diagnostic path can be checked before minting a token:
+
+```bash
+pade identity --detect
+pade identity --provider gce --audience "$BROKER_AUDIENCE"
+```
+
+`--detect` reports runtime availability only. Identity inspection decodes an
+allowlisted claim set locally and labels it unverified; broker verification and
+authorization remain authoritative. In a Coder-on-GCE workspace, Cursor, Codex,
+and other coding agents use the same GCE runtime identity.
+
 ## Architecture
 
 ```text
@@ -30,7 +42,7 @@ Cursor TokenSource                    GCE TokenSource
 
 | Knob | Side | Meaning |
 |------|------|---------|
-| `broker.identity` | Consumer bindings | TokenSource selector: omit/`cursor` or `gce` |
+| `broker.identity` | Consumer bindings | TokenSource selector: omit/`cursor`, `gce`, or `auto` |
 | `oidc.issuers` | Broker policy | Trusted OIDC issuers (operator aliases) |
 
 `gce` specifically means Compute Engine metadata identity

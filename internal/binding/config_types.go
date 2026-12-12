@@ -71,9 +71,9 @@ type KeeperSecretsManagerBinding struct {
 // workload identity. Endpoint and audience are runtime/org config — never
 // portable pade.yaml fields.
 //
-// Identity selects the Consumer TokenSource: omit or "cursor" (default), or
-// "gce" for Compute Engine metadata identity. This is not broker OIDC config
-// and not portable Intent.
+// Identity selects the Consumer TokenSource: omit (historical Cursor default),
+// "cursor", "gce", or "auto". This is not broker OIDC config and not
+// portable Intent.
 type BrokerBinding struct {
 	Endpoint string `yaml:"endpoint" json:"endpoint"`
 	Audience string `yaml:"audience" json:"audience"`

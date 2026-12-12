@@ -191,6 +191,54 @@ func TestErrorRedaction(t *testing.T) {
 	}
 }
 
+func TestDetectUsesMetadataHeaderAndDoesNotFollowRedirect(t *testing.T) {
+	t.Parallel()
+	called := false
+	d := gce.DetectWith(context.Background(), "http://metadata.test", func(req *http.Request) (*http.Response, error) {
+		called = true
+		if req.Header.Get("Metadata-Flavor") != "Google" {
+			t.Fatalf("missing metadata flavor header")
+		}
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Body: io.NopCloser(strings.NewReader("redirect")), Header: make(http.Header), Request: req}, nil
+	})
+	if !called || d.Status != "inaccessible" || !strings.Contains(d.Detail, "redirected") {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectAvailableWithoutTokenRequest(t *testing.T) {
+	t.Parallel()
+	d := gce.DetectWith(context.Background(), "http://metadata.test", func(req *http.Request) (*http.Response, error) {
+		if req.URL.RawQuery != "" {
+			t.Fatalf("detection should not request token query: %q", req.URL.RawQuery)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Header: make(http.Header), Request: req}, nil
+	})
+	if d.Status != "available" {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectCanceledIsIndeterminate(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := gce.DetectWith(ctx, "http://metadata.test", func(req *http.Request) (*http.Response, error) { return nil, req.Context().Err() })
+	if d.Status != "indeterminate" {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectUnexpectedResponseIsInaccessible(t *testing.T) {
+	t.Parallel()
+	d := gce.DetectWith(context.Background(), "http://metadata.test", func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("unavailable")), Header: make(http.Header)}, nil
+	})
+	if d.Status != "inaccessible" || !strings.Contains(d.Detail, "503") {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
 func fakeJWT(claims map[string]any) string {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	payload, err := json.Marshal(claims)

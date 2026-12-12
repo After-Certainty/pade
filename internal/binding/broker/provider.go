@@ -13,8 +13,7 @@ import (
 
 	"github.com/After-Certainty/pade/internal/binding"
 	"github.com/After-Certainty/pade/internal/identity"
-	cursorid "github.com/After-Certainty/pade/internal/identity/cursor"
-	gceid "github.com/After-Certainty/pade/internal/identity/gce"
+	"github.com/After-Certainty/pade/internal/identity/discovery"
 	"github.com/After-Certainty/pade/internal/securehttp"
 )
 
@@ -87,7 +86,12 @@ func (p *Provider) Resolve(ctx context.Context, name string, b binding.Capabilit
 	src := p.TokenSource
 	if src == nil {
 		var err error
-		src, err = tokenSourceForIdentity(b.Broker.Identity)
+		requested := strings.TrimSpace(b.Broker.Identity)
+		if requested == "" {
+			// Omitted identity is the historical Cursor default.
+			requested = "cursor"
+		}
+		_, src, _, err = discovery.NewTokenSource(ctx, requested)
 		if err != nil {
 			return nil, err
 		}
@@ -128,17 +132,6 @@ func (p *Provider) Resolve(ctx context.Context, name string, b binding.Capabilit
 		return nil, fmt.Errorf("broker resolve returned invalid material")
 	}
 	return mat, nil
-}
-
-func tokenSourceForIdentity(raw string) (identity.TokenSource, error) {
-	switch strings.TrimSpace(raw) {
-	case "", "cursor":
-		return cursorid.New(), nil
-	case "gce":
-		return gceid.New(), nil
-	default:
-		return nil, fmt.Errorf("unsupported broker.identity %q (want cursor or gce)", raw)
-	}
 }
 
 func requireConfig(b binding.CapabilityBinding) error {
