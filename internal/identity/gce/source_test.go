@@ -282,9 +282,6 @@ func TestMetadataClientBypassesProxy(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer proxy.Close()
-	t.Setenv("HTTP_PROXY", proxy.URL)
-	t.Setenv("HTTPS_PROXY", proxy.URL)
-	t.Setenv("NO_PROXY", "")
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Metadata-Flavor", "Google")
 		if r.URL.RawQuery == "" {
@@ -295,8 +292,16 @@ func TestMetadataClientBypassesProxy(t *testing.T) {
 	}))
 	defer metadata.Close()
 	metadataAddr := strings.TrimPrefix(metadata.URL, "http://")
-	dialer := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", metadataAddr)
+	proxyAddr := strings.TrimPrefix(proxy.URL, "http://")
+	dialer := func(ctx context.Context, _, address string) (net.Conn, error) {
+		switch address {
+		case "metadata.test:80":
+			return (&net.Dialer{}).DialContext(ctx, "tcp", metadataAddr)
+		case proxyAddr:
+			return (&net.Dialer{}).DialContext(ctx, "tcp", proxyAddr)
+		default:
+			return nil, fmt.Errorf("unexpected dial address %q", address)
+		}
 	}
 	client := gce.NewHTTPClientForTest(dialer)
 	d := gce.DetectWithClient(context.Background(), "http://metadata.test", client)
@@ -315,6 +320,28 @@ func TestMetadataClientBypassesProxy(t *testing.T) {
 	case <-proxyCalled:
 		t.Fatal("token client used proxy")
 	default:
+	}
+
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL), DialContext: dialer}}
+	if got := gce.DetectWithClient(context.Background(), "http://metadata.test", proxyClient); got.Status == "available" {
+		t.Fatalf("proxy-enabled client unexpectedly reached metadata: %+v", got)
+	}
+	select {
+	case <-proxyCalled:
+	default:
+		t.Fatal("proxy-enabled detection did not contact the proxy")
+	}
+	if _, err := gce.NewForTestWithClient("http://metadata.test", proxyClient).Token(context.Background(), "aud"); err == nil {
+		t.Fatal("proxy-enabled token request unexpectedly succeeded")
+	}
+	select {
+	case <-proxyCalled:
+	default:
+		t.Fatal("proxy-enabled token request did not contact the proxy")
 	}
 }
 

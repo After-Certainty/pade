@@ -60,11 +60,7 @@ func detect(ctx context.Context, endpoint string, do func(*http.Request) (*http.
 		return Detection{Status: "indeterminate", Detail: "metadata request could not be constructed"}
 	}
 	req.Header.Set(metadataFlavorHeader, metadataFlavorValue)
-	client := &http.Client{
-		Timeout:       httpTimeout,
-		Transport:     &http.Transport{Proxy: nil},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := metadataHTTPClient()
 	if do == nil {
 		do = client.Do
 	}
