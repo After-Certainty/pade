@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -46,6 +48,12 @@ func DetectWith(ctx context.Context, endpoint string, do func(*http.Request) (*h
 	return detect(ctx, endpoint, do)
 }
 
+// DetectWithClient is a deterministic transport test seam. Production callers
+// must use Detect so the metadata endpoint and hardened client remain fixed.
+func DetectWithClient(ctx context.Context, endpoint string, client *http.Client) Detection {
+	return detect(ctx, endpoint, client.Do)
+}
+
 func detect(ctx context.Context, endpoint string, do func(*http.Request) (*http.Response, error)) Detection {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/", nil)
 	if err != nil {
@@ -64,6 +72,10 @@ func detect(ctx context.Context, endpoint string, do func(*http.Request) (*http.
 	if err != nil {
 		if ctx.Err() != nil {
 			return Detection{Status: "indeterminate", Detail: "metadata detection canceled or timed out"}
+		}
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			return Detection{Status: "not detected", Detail: "GCE metadata hostname was not found"}
 		}
 		return Detection{Status: "indeterminate", Detail: "GCE metadata service could not be reached"}
 	}
@@ -92,6 +104,7 @@ type Source struct {
 	// must leave this empty so the fixed GCE metadata endpoint is used.
 	// Intentionally unexported and not env-backed — no production redirect path.
 	metadataURL string
+	client      *http.Client
 }
 
 // New returns a GCE metadata TokenSource.
@@ -128,7 +141,11 @@ func (s *Source) Token(ctx context.Context, audience string) (identity.Token, er
 
 	do := s.HTTPDo
 	if do == nil {
-		do = metadataHTTPClient().Do
+		client := s.client
+		if client == nil {
+			client = metadataHTTPClient()
+		}
+		do = client.Do
 	}
 	resp, err := do(req)
 	if err != nil {
@@ -165,9 +182,13 @@ func (s *Source) Token(ctx context.Context, audience string) (identity.Token, er
 }
 
 func metadataHTTPClient() *http.Client {
+	return metadataHTTPClientWithDialer(nil)
+}
+
+func metadataHTTPClientWithDialer(dialContext func(context.Context, string, string) (net.Conn, error)) *http.Client {
 	return &http.Client{
 		Timeout:       httpTimeout,
-		Transport:     &http.Transport{Proxy: nil},
+		Transport:     &http.Transport{Proxy: nil, DialContext: dialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -206,4 +227,18 @@ func decodeExp(rawJWT string) (time.Time, error) {
 // Production code must use New() so the fixed GCE metadata endpoint is used.
 func NewForTest(metadataURL string, httpDo func(*http.Request) (*http.Response, error)) *Source {
 	return &Source{metadataURL: metadataURL, HTTPDo: httpDo}
+}
+
+// NewForTestWithClient returns a Source with a test-only URL and HTTP client.
+// Production code must use New() so the fixed GCE metadata endpoint and
+// hardened transport remain in force.
+func NewForTestWithClient(metadataURL string, client *http.Client) *Source {
+	return &Source{metadataURL: metadataURL, client: client}
+}
+
+// NewHTTPClientForTest returns the hardened metadata client with a test-only
+// dialer. It permits transport tests to route a non-loopback logical hostname
+// to a local test server without weakening the production endpoint policy.
+func NewHTTPClientForTest(dialContext func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	return metadataHTTPClientWithDialer(dialContext)
 }

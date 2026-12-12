@@ -67,5 +67,10 @@ Cursor routing under the same multi-issuer config is covered by unit tests
 ## Failure modes
 
 - Off-GCE: metadata mint fails closed (no fake success).
+- Automatic discovery treats a definitive DNS name-not-found for the fixed
+  metadata hostname as GCE absence, allowing an available Cursor socket to be
+  selected. Timeouts, denied access, and other ambiguous metadata failures are
+  indeterminate and require explicit provider selection; this distinction is
+  environment-dependent and is not authorization evidence.
 - Unknown / untrusted `iss`: 401, no JWKS discovery.
 - Google token against a Cursor-only subject rule: 403.

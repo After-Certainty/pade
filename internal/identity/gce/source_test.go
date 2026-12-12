@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -293,7 +294,12 @@ func TestMetadataClientBypassesProxy(t *testing.T) {
 		_, _ = io.WriteString(w, fakeJWT(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}))
 	}))
 	defer metadata.Close()
-	d := gce.DetectWith(context.Background(), metadata.URL, nil)
+	metadataAddr := strings.TrimPrefix(metadata.URL, "http://")
+	dialer := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", metadataAddr)
+	}
+	client := gce.NewHTTPClientForTest(dialer)
+	d := gce.DetectWithClient(context.Background(), "http://metadata.test", client)
 	if d.Status != "available" {
 		t.Fatalf("d=%+v", d)
 	}
@@ -302,7 +308,7 @@ func TestMetadataClientBypassesProxy(t *testing.T) {
 		t.Fatal("test hook unexpectedly used proxy")
 	default:
 	}
-	if _, err := gce.NewForTest(metadata.URL, nil).Token(context.Background(), "aud"); err != nil {
+	if _, err := gce.NewForTestWithClient("http://metadata.test", client).Token(context.Background(), "aud"); err != nil {
 		t.Fatalf("token request was not direct: %v", err)
 	}
 	select {

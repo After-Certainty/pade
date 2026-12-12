@@ -2,10 +2,13 @@ package discovery_test
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/After-Certainty/pade/internal/identity/discovery"
+	"github.com/After-Certainty/pade/internal/identity/gce"
 )
 
 func candidate(provider discovery.Provider, status discovery.Status) discovery.Candidate {
@@ -49,6 +52,21 @@ func TestSelectAutoUnavailable(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no supported") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestGCENameNotFoundAllowsCursorAutoSelection(t *testing.T) {
+	gceDetection := gce.DetectWith(context.Background(), "http://metadata.test", func(*http.Request) (*http.Response, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: "metadata.test", IsNotFound: true}
+	})
+	if gceDetection.Status != "not detected" {
+		t.Fatalf("detection=%+v", gceDetection)
+	}
+	got, _, err := discovery.SelectWith(context.Background(), "auto", func() discovery.Report {
+		return report(candidate(discovery.ProviderCursor, discovery.StatusAvailable), candidate(discovery.ProviderGCE, discovery.Status(gceDetection.Status)))
+	})
+	if err != nil || got != discovery.ProviderCursor {
+		t.Fatalf("provider=%q err=%v", got, err)
 	}
 }
 
