@@ -45,14 +45,56 @@ func TestSelectAutoAmbiguous(t *testing.T) {
 
 func TestSelectAutoUnavailable(t *testing.T) {
 	_, _, err := discovery.SelectWith(context.Background(), "auto", func() discovery.Report {
-		return report(candidate(discovery.ProviderCursor, discovery.StatusInaccessible), candidate(discovery.ProviderGCE, discovery.StatusNotDetected))
+		return report(candidate(discovery.ProviderCursor, discovery.StatusNotDetected), candidate(discovery.ProviderGCE, discovery.StatusNotDetected))
 	})
 	if err == nil || !strings.Contains(err.Error(), "no supported") {
 		t.Fatalf("err=%v", err)
 	}
 }
 
+func TestSelectAutoFailsClosedOnUnresolvedOtherCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		available discovery.Provider
+		other     discovery.Provider
+	}{
+		{"cursor available", discovery.ProviderCursor, discovery.ProviderGCE},
+		{"gce available", discovery.ProviderGCE, discovery.ProviderCursor},
+	} {
+		for _, status := range []discovery.Status{discovery.StatusInaccessible, discovery.StatusIndeterminate, discovery.StatusInvalid} {
+			t.Run(tc.name+"/"+string(status), func(t *testing.T) {
+				_, _, err := discovery.SelectWith(context.Background(), "auto", func() discovery.Report {
+					return report(candidate(tc.available, discovery.StatusAvailable), candidate(tc.other, status))
+				})
+				if err == nil || !strings.Contains(err.Error(), "indeterminate") {
+					t.Fatalf("err=%v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestExplicitSourcesDoNotProbeAvailability(t *testing.T) {
+	for _, provider := range []string{"cursor", "gce"} {
+		t.Run(provider, func(t *testing.T) {
+			got, src, _, err := discovery.NewTokenSource(context.Background(), provider)
+			if err != nil || src == nil || string(got) != provider {
+				t.Fatalf("provider=%q source=%v err=%v", got, src, err)
+			}
+		})
+	}
+}
+
 func TestExplicitProviderDoesNotFallback(t *testing.T) {
+	_, _, err := discovery.SelectWith(context.Background(), "gce", func() discovery.Report {
+		return report(candidate(discovery.ProviderCursor, discovery.StatusAvailable), candidate(discovery.ProviderGCE, discovery.StatusNotDetected))
+	})
+	if err == nil || !strings.Contains(err.Error(), "gce") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestExplicitProviderMissingDoesNotFallThroughToAvailableCandidate(t *testing.T) {
 	_, _, err := discovery.SelectWith(context.Background(), "gce", func() discovery.Report {
 		return report(candidate(discovery.ProviderCursor, discovery.StatusAvailable), candidate(discovery.ProviderGCE, discovery.StatusNotDetected))
 	})

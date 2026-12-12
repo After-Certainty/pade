@@ -23,6 +23,7 @@ func TestTokenHappyPath(t *testing.T) {
 
 	var gotAudience, gotFormat, gotFlavor string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
 		gotAudience = r.URL.Query().Get("audience")
 		gotFormat = r.URL.Query().Get("format")
 		gotFlavor = r.Header.Get("Metadata-Flavor")
@@ -55,6 +56,7 @@ func TestAudienceURLEncoding(t *testing.T) {
 	tok := fakeJWT(map[string]any{"sub": "1", "exp": exp})
 	var rawQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
 		rawQuery = r.URL.RawQuery
 		_, _ = w.Write([]byte(tok))
 	}))
@@ -89,6 +91,7 @@ func TestEmptyAudience(t *testing.T) {
 func TestMalformedToken(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
 		_, _ = w.Write([]byte("not-a-jwt"))
 	}))
 	t.Cleanup(srv.Close)
@@ -106,6 +109,7 @@ func TestMissingExp(t *testing.T) {
 	t.Parallel()
 	tok := fakeJWT(map[string]any{"sub": "1"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
 		_, _ = w.Write([]byte(tok))
 	}))
 	t.Cleanup(srv.Close)
@@ -120,6 +124,7 @@ func TestInvalidExp(t *testing.T) {
 	t.Parallel()
 	tok := fakeJWT(map[string]any{"sub": "1", "exp": "nope"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
 		_, _ = w.Write([]byte(tok))
 	}))
 	t.Cleanup(srv.Close)
@@ -212,10 +217,98 @@ func TestDetectAvailableWithoutTokenRequest(t *testing.T) {
 		if req.URL.RawQuery != "" {
 			t.Fatalf("detection should not request token query: %q", req.URL.RawQuery)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Header: make(http.Header), Request: req}, nil
+		h := make(http.Header)
+		h.Set("Metadata-Flavor", "Google")
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Header: h, Request: req}, nil
 	})
 	if d.Status != "available" {
 		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestDetectRequiresMetadataFlavorResponseHeader(t *testing.T) {
+	t.Parallel()
+	for _, flavor := range []string{"", "Amazon"} {
+		t.Run(flavor, func(t *testing.T) {
+			d := gce.DetectWith(context.Background(), "http://metadata.test", func(*http.Request) (*http.Response, error) {
+				h := make(http.Header)
+				h.Set("Metadata-Flavor", flavor)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok")), Header: h}, nil
+			})
+			if d.Status != "inaccessible" {
+				t.Fatalf("d=%+v", d)
+			}
+		})
+	}
+}
+
+func TestDetectNetworkFailureIsIndeterminate(t *testing.T) {
+	t.Parallel()
+	d := gce.DetectWith(context.Background(), "http://metadata.test", func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("connection refused")
+	})
+	if d.Status != "indeterminate" {
+		t.Fatalf("d=%+v", d)
+	}
+}
+
+func TestMetadataClientDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+	redirected := make(chan struct{}, 1)
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirected <- struct{}{}
+		w.Header().Set("Metadata-Flavor", "Google")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer destination.Close()
+	source := httptest.NewServer(http.RedirectHandler(destination.URL, http.StatusTemporaryRedirect))
+	defer source.Close()
+	d := gce.DetectWith(context.Background(), source.URL, nil)
+	if d.Status != "inaccessible" {
+		t.Fatalf("d=%+v", d)
+	}
+	select {
+	case <-redirected:
+		t.Fatal("metadata client followed redirect")
+	default:
+	}
+}
+
+func TestMetadataClientBypassesProxy(t *testing.T) {
+	proxyCalled := make(chan struct{}, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalled <- struct{}{}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "")
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Metadata-Flavor", "Google")
+		if r.URL.RawQuery == "" {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		_, _ = io.WriteString(w, fakeJWT(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}))
+	}))
+	defer metadata.Close()
+	d := gce.DetectWith(context.Background(), metadata.URL, nil)
+	if d.Status != "available" {
+		t.Fatalf("d=%+v", d)
+	}
+	select {
+	case <-proxyCalled:
+		t.Fatal("test hook unexpectedly used proxy")
+	default:
+	}
+	if _, err := gce.NewForTest(metadata.URL, nil).Token(context.Background(), "aud"); err != nil {
+		t.Fatalf("token request was not direct: %v", err)
+	}
+	select {
+	case <-proxyCalled:
+		t.Fatal("token client used proxy")
+	default:
 	}
 }
 

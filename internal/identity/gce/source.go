@@ -65,11 +65,14 @@ func detect(ctx context.Context, endpoint string, do func(*http.Request) (*http.
 		if ctx.Err() != nil {
 			return Detection{Status: "indeterminate", Detail: "metadata detection canceled or timed out"}
 		}
-		return Detection{Status: "not detected", Detail: "GCE metadata service is unreachable"}
+		return Detection{Status: "indeterminate", Detail: "GCE metadata service could not be reached"}
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	if resp.StatusCode == http.StatusOK {
+		if resp.Header.Get(metadataFlavorHeader) != metadataFlavorValue {
+			return Detection{Status: "inaccessible", Detail: "metadata service response missing Google metadata header"}
+		}
 		return Detection{Status: "available", Detail: "GCE metadata service responded"}
 	}
 	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusPermanentRedirect || resp.StatusCode == http.StatusFound {
@@ -145,6 +148,9 @@ func (s *Source) Token(ctx context.Context, audience string) (identity.Token, er
 	}
 	if resp.StatusCode != http.StatusOK {
 		return identity.Token{}, fmt.Errorf("gce identity: metadata http %d", resp.StatusCode)
+	}
+	if resp.Header.Get(metadataFlavorHeader) != metadataFlavorValue {
+		return identity.Token{}, fmt.Errorf("gce identity: metadata response missing Google metadata header")
 	}
 
 	jwt := strings.TrimSpace(string(raw))

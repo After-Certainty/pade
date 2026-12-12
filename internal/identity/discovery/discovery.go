@@ -60,9 +60,9 @@ func Select(ctx context.Context, requested string) (Provider, Report, error) {
 	}
 	switch choice {
 	case ProviderCursor:
-		return selectFromReport(requested, Report{Candidates: []Candidate{cursorCandidate()}})
+		return choice, Report{Candidates: []Candidate{{Provider: choice, Status: StatusAvailable}}, Selected: choice}, nil
 	case ProviderGCE:
-		return selectFromReport(requested, Report{Candidates: []Candidate{gceCandidate(ctx)}})
+		return choice, Report{Candidates: []Candidate{{Provider: choice, Status: StatusAvailable}}, Selected: choice}, nil
 	default:
 		return selectFromReport(requested, Detect(ctx))
 	}
@@ -92,12 +92,19 @@ func selectFromReport(requested string, report Report) (Provider, Report, error)
 			report.Selected = choice
 			return choice, report, nil
 		}
+		return "", report, fmt.Errorf("workload identity provider %q was not detected", choice)
 	}
 	var available []Provider
+	var unresolved []Provider
 	for _, c := range report.Candidates {
 		if c.Status == StatusAvailable {
 			available = append(available, c.Provider)
+		} else if c.Status != StatusNotDetected {
+			unresolved = append(unresolved, c.Provider)
 		}
+	}
+	if len(unresolved) > 0 {
+		return "", report, fmt.Errorf("workload identity discovery is indeterminate: %s; select --provider explicitly or resolve the environment", strings.Join(providerNames(unresolved), ", "))
 	}
 	if len(available) == 1 {
 		report.Selected = available[0]
@@ -112,9 +119,20 @@ func selectFromReport(requested string, report Report) (Provider, Report, error)
 // NewTokenSource selects and constructs a token source. Discovery itself does
 // not mint credentials; callers decide when token acquisition is appropriate.
 func NewTokenSource(ctx context.Context, requested string) (Provider, identity.TokenSource, Report, error) {
-	provider, report, err := Select(ctx, requested)
-	if err != nil {
-		return "", nil, report, err
+	choice := Provider(strings.ToLower(strings.TrimSpace(requested)))
+	if choice == "" {
+		choice = ProviderAuto
+	}
+	if choice != ProviderAuto && choice != ProviderCursor && choice != ProviderGCE {
+		return "", nil, Report{}, fmt.Errorf("unsupported workload identity provider %q (want auto, cursor, or gce)", requested)
+	}
+	provider, report := choice, Report{Candidates: []Candidate{{Provider: choice, Status: StatusAvailable}}, Selected: choice}
+	if choice == ProviderAuto {
+		var err error
+		provider, report, err = Select(ctx, string(choice))
+		if err != nil {
+			return "", nil, report, err
+		}
 	}
 	switch provider {
 	case ProviderCursor:
