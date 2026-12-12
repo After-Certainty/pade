@@ -46,7 +46,7 @@ command -v python3 >/dev/null || die "python3 is required to parse identity JSON
 
 echo "=== Stage B: mint Cursor workload identity (safe claims) ==="
 ID_JSON="$WORK/identity.json"
-"$PADE" identity --audience "$AUDIENCE" --json >"$ID_JSON"
+"$PADE" identity --provider cursor --audience "$AUDIENCE" --json >"$ID_JSON"
 SUBJECT="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s=(d.get("subject") or "").strip();
 assert s, "empty subject"; print(s)' "$ID_JSON")"
 REPO_URL="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("repoUrl") or "").strip())' "$ID_JSON")"

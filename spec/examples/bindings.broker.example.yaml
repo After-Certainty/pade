@@ -9,4 +9,5 @@ capabilities:
     broker:
       endpoint: "http://127.0.0.1:8787"
       audience: "https://pade-broker.local"
-      # identity defaults to cursor; set identity: gce on GCE (Compute Engine metadata)
+      # identity defaults to cursor for backward compatibility.
+      # Set identity: gce on GCE, or identity: auto for runtime discovery.

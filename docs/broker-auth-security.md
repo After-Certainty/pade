@@ -28,7 +28,9 @@ Downstream resource (final authorization)
 
 A broker may trust **multiple explicitly configured issuers** (`oidc.issuers`). An unverified JWT `iss` peek is used only as a lookup key into that static set — it never drives JWKS discovery, network access to unknown hosts, or authorization by itself. Each trusted issuer has its own issuer URL, audience, JWKS URL, and JWKS cache. Duplicate issuer URLs are rejected at policy load.
 
-Consumer-side token minting ([`internal/identity/cursor`](../internal/identity/cursor/source.go), [`internal/identity/gce`](../internal/identity/gce/source.go)) does **not** verify JWTs — only the broker does. `broker.identity` selects the Consumer TokenSource (`cursor` / `gce`); it is not broker OIDC config.
+Consumer-side token minting ([`internal/identity/cursor`](../internal/identity/cursor/source.go), [`internal/identity/gce`](../internal/identity/gce/source.go)) does **not** verify JWTs — only the broker does. `broker.identity` selects the Consumer TokenSource (`cursor`, `gce`, or `auto`); omitted identity preserves the historical Cursor default. It is not broker OIDC config. `pade identity --detect` performs availability checks only and does not mint credentials.
+
+GCE discovery uses the fixed metadata endpoint with `Metadata-Flavor: Google`, bounded requests, no proxy routing, and no redirect following. Detection does not retrieve an identity token. Cursor discovery checks the configured/default Unix socket without contacting it. Explicit provider selection never falls back to another provider; `auto` fails closed on ambiguity.
 
 ## Attacker model
 

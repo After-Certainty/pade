@@ -121,6 +121,26 @@ capabilities:
 	}
 }
 
+func TestAcceptAutoBrokerIdentity(t *testing.T) {
+	t.Parallel()
+	cfg, err := binding.Parse([]byte(`
+version: "0.1"
+capabilities:
+  experiment.auto.identity:
+    provider: broker
+    broker:
+      endpoint: http://127.0.0.1:8787
+      audience: https://pade-broker.local
+      identity: auto
+`), "bindings.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Capabilities["experiment.auto.identity"].Broker.Identity; got != "auto" {
+		t.Fatalf("identity=%q", got)
+	}
+}
+
 func TestRejectRemoteHTTPBrokerEndpoint(t *testing.T) {
 	t.Parallel()
 	_, err := binding.Parse([]byte(`
